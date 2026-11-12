@@ -1,0 +1,57 @@
+/* Ghostty's tab bar, made shorter. Loaded by `gtk-custom-css = tabbar.css`
+ * in ./config, which records why this is a stylesheet and how Ghostty loads
+ * it. It loads above libadwaita's own stylesheet, so each property set here
+ * wins and every property left unset keeps libadwaita's value. The selectors
+ * are libadwaita's own; its stylesheet is readable with
+ *   gresource extract /usr/lib64/libadwaita-1.so.0 /org/gnome/Adwaita/styles/gtk.css
+ *
+ * The arithmetic, top to bottom, computed from libadwaita 1.9.4 and not
+ * measured on screen. Before: strip padding 6 + tab padding 4 + the tab's
+ * 26 px floor + 4 + 6 = 46 px, a little over two 21 px terminal rows. After:
+ * 2 + the title's 19 px line + 2 = 23 px. The title line is Adwaita Sans 11
+ * at 96 dpi (19 px with hinted metrics, 18 without), and it is the tallest
+ * thing left in a tab once the close button is down to 18 px. Recompute if
+ * libadwaita's tab bar rules or the interface font change.
+ *
+ * To tune: change a value here and press ctrl+shift+, in a Ghostty window,
+ * whose process then re-reads this file; windows not reloaded keep what they
+ * had. A mistake is reported only on Ghostty's stderr, so to see one, start
+ * `ghostty --gtk-single-instance=false` from a terminal. To try values before
+ * writing them down, start it with GTK_DEBUG=interactive in its environment:
+ * GTK's inspector edits CSS live. */
+
+/* The strip: 6 px above and below, with a 34 px floor. Now 2 px, no floor. */
+tabbar tabbox {
+  min-height: 0;
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+
+/* Each tab, and the copy of it that follows the pointer in a drag: 4 px all
+ * round, with a 26 px floor. Now no vertical padding and no floor; the 4 px
+ * either side stays. */
+tabbar tab,
+dnd tab {
+  min-height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+/* The close button, and the indicator button when a tab shows one: 24 px.
+ * Now 18 px, still clear of the 16 px icon. */
+tabbar tab button.image-button,
+dnd tab button.image-button {
+  min-width: 18px;
+  min-height: 18px;
+}
+
+/* The bell's mark. Ghostty flags a background tab whose bell rang
+ * (apprt/gtk/class/tab.zig, actionRingBell), and libadwaita draws a 2 px bar
+ * at the foot of the tab's content, shifted 4 px down into the padding taken
+ * out above. Shifted 4 px it would land below the strip and be cut off;
+ * shifted 2 px it sits in the strip's bottom 2 px, under the title and clear
+ * of its descenders. */
+tabbar tab indicator,
+dnd tab indicator {
+  transform: translateY(2px);
+}

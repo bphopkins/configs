@@ -179,6 +179,7 @@ KNOWN = [
 # no path shows it and its counter is older than a deleted record is kept
 # (DB_DELETE_RETENTION_HOURS). Delete a line at its DUE.
 KNOWN_WRITES = [
+    {"on": "fedxps", "label": "desktop", "counter": 1793834480, "since": "2026-11-04", "note": "teach-logic's index, 15:21:19: a bigfed chat ran `git -C ~/Desktop/teach-logic status` on fedxps through ssh, whose non-interactive shell has no GIT_OPTIONAL_LOCKS=0, so status took the lock and rewrote the index; nothing staged, its entries equal HEAD (read on bigfed 2026-11-04 18:10)"},
 ]
 # The note a printed entry carries until he writes the record in its place.
 KNOWN_WRITE_NOTE = "<why: e.g. him-2's split repair, the sanctioned touch>"

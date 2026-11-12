@@ -287,16 +287,25 @@ fi   # checks 1 to 9
 # ── the ground the routines stand on, since 2026-10-12 ─────────────────────
 # Ten premises about Claude Code that `/restore-order`, `/wrap-up` and this
 # gauge rest on, each read where it can be seen without starting anything: the
-# installed binary (a literal anchor, then the value beside it; a minified name
-# is read backwards from its anchor, never matched by itself), the flag cache
+# installed binary (a literal anchor, then the value beside it), the flag cache
 # in ~/.claude.json (server switches that turn with no release), and the
-# transcripts, which record every charter load and every start bundle. The
-# inventory of premises, by row, is the dated record named in INV; the design
-# is vision.md §9 beside it. A FAIL here is a premise that has moved and has no
-# command that fixes it: the line names the texts that rest on it, and
-# `/restore-order` files it as a `moved-premise` finding. An anchor that is not
-# found reads WARN, never OK. The anchors are the vendor's own strings, shipped
-# in a public binary; nothing of the configuration is in them.
+# transcripts, which record every charter load and every start bundle. An
+# anchor in the binary is the vendor's own words, the same in every build: the
+# name of a switch, a variable, a key or a type, the text of a message. Every
+# name the build tool makes -- a function's, a getter's, a parameter's, an
+# export label -- is read around the anchor, never matched: the build tool
+# renames them and drops labels from one release to the next, and the two
+# anchors that matched one, the getter `k` and the label isMemoryRecallEnabled,
+# went missing at every release from 2.1.316 to 2.1.322 while the premises
+# held (2026-11-11). The suite builds its stub binary twice, the second time
+# with every such name changed and the label gone, and each check here reads
+# the same on both. The inventory of premises, by row, is the dated record
+# named in INV; the design is vision.md §9 beside it. A FAIL here is a premise
+# that has moved and has no command that fixes it: the line names the texts
+# that rest on it, and `/restore-order` files it as a `moved-premise` finding.
+# An anchor that is not found reads WARN, never OK. The anchors are the
+# vendor's own strings, shipped in a public binary; nothing of the
+# configuration is in them.
 INV="infra/claude-config/context-order-2026-10/battery/dev-4-rented-ground.md"
 premise() { # a premise that moved (fail) or could not be read (warn): what rests on it, then the fix
   local rows=$1 rests=$2 how=$3 rw=row
@@ -369,19 +378,29 @@ R3 = "skills/restore-order/autonomy-ledger.md (scope-placement) and SKILL.md; co
 R4 = "this gauge (check 3 and its note); context-policy.md; context-policy-questions.md; context-drift-2026-09/memory-scope-2026-09-18.md"
 R18 = "skills/restore-order/SKILL.md (disable-model-invocation); context-order-2026-10/vision.md (Settled)"
 R28 = "everything that presumes a charter or a memory index arrives: context-policy.md; skills/restore-order/SKILL.md and tools/census.py; skills/wrap-up/SKILL.md; R2 for recall"
-# 11 the recall gate (row 2): the exported name, read backwards from its anchor; its body names the
-#    server switch; the environment variable of the other path is beside it
-i = m.find(b' as isMemoryRecallEnabled')
-if i < 0: v(11, 'WARN', 'recall gate (row 2): its anchor is not in this binary; could not determine', '2', R2)
-else:
-    j = i
-    while j > 0 and (chr(m[j-1]).isalnum() or m[j-1] in b'$_'): j -= 1
-    name = m[j:i]; k = m.find(b'function ' + name + b'(){'); body = m[k:k+160] if k >= 0 else b''
-    env = m.find(b'process.env.CLAUDE_MEMORY_STORES?.trim()') >= 0
-    gone = [w for w, c in (('the switch tengu_moth_copse', b'tengu_moth_copse' not in body), ('the variable CLAUDE_MEMORY_STORES', not env)) if c]
-    if k < 0: v(11, 'WARN', 'recall gate (row 2): the gate has no readable body in this binary; could not determine', '2', R2)
-    elif gone: v(11, 'FAIL', 'recall gate (row 2): no longer reads ' + ' or '.join(gone), '2', R2)
-    else: v(11, 'OK', 'recall gate (row 2): the switch tengu_moth_copse or the variable CLAUDE_MEMORY_STORES, as measured', '2', R2)
+# 11 the recall gate (row 2): found by what it does, the test that drops the memory index ("AutoMem")
+#    from a session's start when a gate called with no argument says so; the gate's body names the
+#    server switch, and the environment variable of the other path is in the binary
+gates, pos = [], 0
+while True:
+    i = m.find(b'.type==="AutoMem"&&', pos)
+    if i < 0: break
+    g = re.match(rb'\.type==="AutoMem"&&([\w$]+)\(\)', m[i:i+64])
+    if g and g.group(1) not in gates: gates.append(g.group(1))
+    pos = i + 1
+bodies = []
+for name in gates:
+    pos = 0
+    while True:
+        k = m.find(b'function ' + name + b'(){', pos)
+        if k < 0: break
+        bodies.append(m[k:k+160]); pos = k + 1
+env = m.find(b'process.env.CLAUDE_MEMORY_STORES?.trim()') >= 0
+gone = [w for w, c in (('the switch tengu_moth_copse', not any(b'tengu_moth_copse' in b for b in bodies)), ('the variable CLAUDE_MEMORY_STORES', not env)) if c]
+if not gates: v(11, 'WARN', 'recall gate (row 2): the gate that drops the memory index is not found in this binary; could not determine', '2', R2)
+elif not bodies: v(11, 'WARN', 'recall gate (row 2): the gate has no readable body in this binary; could not determine', '2', R2)
+elif gone: v(11, 'FAIL', 'recall gate (row 2): no longer reads ' + ' or '.join(gone), '2', R2)
+else: v(11, 'OK', 'recall gate (row 2): the switch tengu_moth_copse or the variable CLAUDE_MEMORY_STORES, as measured', '2', R2)
 # 12 the memory scope (row 3): the git root of the launch folder
 if m.find(b'via:"git"') >= 0: v(12, 'OK', 'memory scope (row 3): the git root of the launch folder, as measured', '3', R3)
 else: v(12, 'WARN', 'memory scope (row 3): the anchor via:"git" is not in this binary; could not determine', '3', R3)
@@ -405,8 +424,15 @@ else: v(13, 'OK', f'memory numbers (rows 4, 11): per index {want[0]} lines or {w
 # 14 the skill gate (row 18): a model-invoked skill under disable-model-invocation is refused
 if m.find(b' tool due to disable-model-invocation.') >= 0: v(14, 'OK', 'skill gate (row 18): disable-model-invocation refused by the tool, as measured', '18', R18)
 else: v(14, 'WARN', 'skill gate (row 18): the refusal is not in this binary; could not determine', '18', R18)
-# 15 the server switches (rows 2, 28, 29): cached values, quiet when absent, false, null or empty
-hal = m.find(b'k("tengu_paper_halyard",!1)') >= 0
+# 15 the server switches (rows 2, 28, 29): cached values, quiet when absent, false, null or empty; and
+#    the charter-loading switch in the binary where it gates the charters, read with its default off,
+#    the test before it naming the Project and Local files
+hal, pos = False, 0
+while not hal:
+    i = m.find(b'("tengu_paper_halyard",!1)', pos)
+    if i < 0: break
+    hal = re.search(rb'\([\w$]+\.type==="Project"\|\|[\w$]+\.type==="Local"\)&&[\w$]+$', m[max(0, i - 80):i]) is not None
+    pos = i + 1
 try:
     cj = json.load(open(cache)); flags = cj.get('cachedGrowthBookFeatures'); at = cj.get('cachedGrowthBookFeaturesAt')
 except Exception:
@@ -423,7 +449,7 @@ else:
     except (TypeError, ValueError): pass
     D.append(f"D\t15\tcached at {at}")
     if loud: v(15, 'FAIL', 'server switches (rows 2, 28, 29): ' + '; '.join(loud) + ' — decide its use or refusal from what it does in his sessions', '2, 28, 29', R28)
-    elif not hal: v(15, 'WARN', 'server switches (rows 2, 28, 29): 5 cached quiet, but the charter-loading switch is not in this binary; could not determine whether project charters still load (check 17 sees their loads)', '28', R28)
+    elif not hal: v(15, 'WARN', 'server switches (rows 2, 28, 29): 5 cached quiet, but this binary shows no charter-loading switch gating the project and local charters; could not determine whether they still load (check 17 sees their loads)', '28', R28)
     else: v(15, 'OK', 'server switches (rows 2, 28, 29): 5 cached quiet (recall, index recall, charter loading, auto memory per model); the charter-loading switch in the binary', '2, 28, 29', R28)
 print('\n'.join(V + D))
 PY
@@ -441,7 +467,14 @@ fi
 # charter itself receives the charter: 4 of 4 such sessions since 2026-09 on the
 # day this was built, with the two shapes that attach nothing excluded — a
 # charter the model read directly (not attached again) and a touch inside a
-# memory directory. Workers of a type whose agent file sets omitClaudeMd get no
+# memory directory. A read is judged only against a charter there by then: one
+# that came to be after it is passed over for the next folder up that had one,
+# and -v names it, as a session older than its scope's index is not judged
+# against that (2026-11-11; a charter written after the reads under it had read
+# as a miss). A file came to be at its first add in its repository's history,
+# a link's file followed across renames, since the store moves its files while
+# the link stays where it loads; with no history, at its mtime, which can only
+# pass over more. Workers of a type whose agent file sets omitClaudeMd get no
 # bundle by design, and a fork inherits its parent's; both are left out. Learned
 # from bigfed's transcripts the same day, before this landed: a start bundle can
 # arrive in several attachments, a later one carrying only part, so the types
@@ -450,23 +483,33 @@ fi
 # the same attachment, typed User, from outside every launch folder.
 if [ $BINARY = 1 ]; then :
 elif command -v python3 >/dev/null 2>&1 && [ -d "$CC/projects" ]; then
-  out=$(python3 -I -B - "$CC/projects" "$DAYS" "$CFG/agents" "$CFG/settings.json" "$CFG" <<'PY'
+  out=$(python3 -I -B - "$CC/projects" "$DAYS" "$CFG/agents" "$CFG/settings.json" <<'PY'
 import calendar, glob, json, os, re, subprocess, sys, time
-root, days, agents, settings, cfg = sys.argv[1], float(sys.argv[2]), sys.argv[3], sys.argv[4], os.path.realpath(sys.argv[5])
+root, days, agents, settings = sys.argv[1], float(sys.argv[2]), sys.argv[3], sys.argv[4]
 since = time.time() - days * 86400
+INF = float('inf')
 def epoch(ts):   # a transcript timestamp, 2026-10-12T00:00:00.000Z
     try: return calendar.timegm(time.strptime(ts[:19], '%Y-%m-%dT%H:%M:%S'))
     except (TypeError, ValueError): return None
-def born(path):   # when a memory index came to be: its first add in the config's git history, else its mtime
-    rp = os.path.realpath(path)
-    if rp.startswith(cfg + '/'):
+borns = {}
+def born(path):   # when a memory index or a charter came to be where it loads: its first add in the history of
+                  # the repository holding it, a link's file followed across renames; else its mtime
+    link = os.path.islink(path); rp = os.path.realpath(path)
+    if (rp, link) not in borns:
+        b = None
         try:
-            r = subprocess.run(['git', '-C', cfg, 'log', '--diff-filter=A', '--format=%at', '--', os.path.relpath(rp, cfg)],
-                               capture_output=True, text=True, timeout=10)
-            if r.returncode == 0 and r.stdout.split(): return int(r.stdout.split()[-1])
+            top = subprocess.run(['git', '-C', os.path.dirname(rp), 'rev-parse', '--show-toplevel'],
+                                 capture_output=True, text=True, timeout=10).stdout.strip()
+            if top:
+                r = subprocess.run(['git', '-C', top, 'log'] + (['--follow'] if link else []) + ['--diff-filter=A', '--format=%at', '--', os.path.relpath(rp, top)],
+                                   capture_output=True, text=True, timeout=10)
+                if r.returncode == 0 and r.stdout.split(): b = int(r.stdout.split()[-1])
         except (OSError, ValueError, subprocess.SubprocessError): pass
-    try: return os.stat(path).st_mtime
-    except OSError: return None
+        if b is None:
+            try: b = os.stat(path).st_mtime
+            except OSError: pass
+        borns[(rp, link)] = b
+    return borns[(rp, link)]
 san = lambda p: re.sub(r'[^a-zA-Z0-9\-_]', '-', p)
 V, D = [], []
 def v(n, tag, text, rows, rests): V.append(f"V\t{n}\t{tag}\t{text}\t{rows}\t{rests}")
@@ -509,21 +552,25 @@ for scope in sorted(os.listdir(root)):
             if oldest is None or st.st_mtime < oldest: oldest = st.st_mtime
             if st.st_mtime < since: continue
             worker = '/subagents/' in p
-            cwd0, types, reads, had, sl, last_tool, first = None, None, set(), [], set(), None, None
+            cwd0, types, reads, had, sl, last_tool, first = None, None, {}, [], set(), None, None
             for ln in open(p, encoding='utf-8', errors='replace'):
                 if '"cwd"' not in ln and '"attachment"' not in ln and '"tool_use"' not in ln: continue
                 try: r = json.loads(ln)
                 except Exception: continue
                 if cwd0 is None and isinstance(r.get('cwd'), str): cwd0 = r['cwd']
                 if first is None and isinstance(r.get('timestamp'), str): first = epoch(r['timestamp'])
-                c = (r.get('message') or {}).get('content')
+                # the model's own calls, each in a timed assistant record; a request blob carries untimed copies
+                c = (r.get('message') or {}).get('content') if r.get('type') == 'assistant' else None
                 if isinstance(c, list):
                     for b in c:
                         if not (isinstance(b, dict) and b.get('type') == 'tool_use'): continue
                         last_tool = b.get('name'); inp = b.get('input')
                         if not isinstance(inp, dict): continue
                         fp, cm = inp.get('file_path'), inp.get('command')
-                        if isinstance(fp, str): (reads.add(fp) if last_tool == 'Read' else had.append(fp))
+                        if isinstance(fp, str):
+                            if last_tool == 'Read':   # each file's latest read; one with no time is judged
+                                rt = epoch(r.get('timestamp')); reads[fp] = max(reads.get(fp, -INF), INF if rt is None else rt)
+                            else: had.append(fp)
                         if isinstance(cm, str) and 'CLAUDE' in cm: had.append(cm)
                 if r.get('type') != 'attachment': continue
                 a = r.get('attachment') or {}; t = a.get('type')
@@ -559,16 +606,18 @@ for scope in sorted(os.listdir(root)):
                     if first is not None and b is not None and first < b: d(16, f'not judged, the index is younger than the session: {scope}/{f}')
                     else: idx_expected += 1; idx_missing.append(f"{scope}/{f}")
             if cwd0 and os.path.isdir(cwd0):
-                cd = charter_dirs(cwd0); hit = set()
-                for fp in reads:
+                cd = charter_dirs(cwd0); hit, young = set(), set()
+                for fp, rt in reads.items():
                     if not fp.startswith(cwd0 + '/') or '/memory/' in fp: continue
                     dd = os.path.dirname(fp)
                     while dd != cwd0 and dd.startswith(cwd0):
-                        if dd in cd:
-                            for ch in cd[dd]:
-                                if ch not in reads and not any(ch in x for x in had): hit.add(ch)
-                            break
+                        if dd in cd:   # the nearest folder with a charter there by the read; one written after it is passed over
+                            due = [ch for ch in cd[dd] if ch not in reads and not any(ch in x for x in had)]
+                            ripe = [ch for ch in due if (born(ch) or 0) <= rt]
+                            young.update(ch for ch in due if ch not in ripe)
+                            if ripe or len(due) < len(cd[dd]): hit.update(ripe); break
                         dd = os.path.dirname(dd)
+                for ch in sorted(young - hit): d(17, f'not judged, the charter is younger than the reads under it: {scope}/{f}: {ch}')
                 if hit:
                     touch_sessions += 1
                     if hit & sl or {os.path.realpath(h) for h in hit} & sl: touch_received += 1

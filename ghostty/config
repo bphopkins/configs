@@ -372,12 +372,12 @@ working-directory = ~/Desktop
 # then governs only the first window of the session.
 #
 # So the launchers spawn standalone processes instead, passing
-# `--gtk-single-instance=false` — the GNOME custom shortcut on bigfed, $term in
-# sway/config on fedxps. A fresh process has no previously-focused window and
-# opens here; a window, tab or split raised from *inside* one does, and opens
-# where you are. All three inherit-* settings stay at their default true. The
-# division is drawn between processes, which is where the two intentions
-# actually differ.
+# `--gtk-single-instance=false` — the GNOME custom shortcut on bigfed, and
+# $term in sway/config on both machines. A fresh process has no
+# previously-focused window and opens here; a window, tab or split raised from
+# *inside* one does, and opens where you are. All three inherit-* settings stay
+# at their default true. The division is drawn between processes, which is
+# where the two intentions actually differ.
 #
 # WezTerm reaches both behaviours the same way, by spawning a process per
 # window, so default_cwd covers the outside path while tabs and splits inherit.
@@ -423,6 +423,31 @@ window-height = 40
 # already drawing, Ghostty has no titlebar left to merge them into and gives
 # them a bar of their own.
 window-show-tab-bar = auto
+
+# That bar's height, trimmed 2026-11-09 and kept the same day. No Ghostty
+# setting reaches it: the bar is libadwaita's stock AdwTabBar, Ghostty's own
+# stylesheets leave its size alone, and 1.4.0's tab options -- location, wide
+# tabs, the close button's side, titlebar style -- all leave the height where
+# libadwaita puts it. gtk-custom-css is the lever: it names a stylesheet of
+# our own, and tabbar.css, beside this file, takes out most of libadwaita's
+# padding, roughly halving the bar. That file carries the arithmetic and is
+# where the values get tuned.
+#
+# Read in the 1.4.0 source (apprt/gtk/class/application.zig, config/path.zig):
+# the file loads at GTK's USER priority, above libadwaita's theme, so its
+# rules win without out-specifying libadwaita's selectors, and each config
+# reload (ctrl+shift+,) drops it and reads it again. A relative path resolves
+# against ~/.config/ghostty, so the file is reached through its stow link: a
+# machine that has not restowed since the file arrived keeps the tall bar,
+# and Ghostty says so only in its log, with no error dialog; sync-check's
+# config line names the missing link and its stow -R. A mistake in the CSS
+# is likewise only logged; +validate-config never parses the file.
+#
+# `gtk-titlebar-style = tabs` is the option that sounds like this one. It
+# saves space by merging the tab bar into the titlebar, and
+# window-decoration = none above has already taken the titlebar away.
+# Nothing to mirror in .wezterm.lua, whose tabs sit in a titlebar of its own.
+gtk-custom-css = tabbar.css
 
 # scrollback_lines = 20000, in a different unit. Ghostty budgets scrollback in
 # bytes rather than lines and publishes no conversion factor, so this is an
