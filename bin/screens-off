@@ -39,8 +39,8 @@
 # so gsd was back in its NORMAL state and unaware, the forced-off monitors had
 # nothing watching to wake them, and mutter looped failing hardware-cursor
 # commits against the disabled CRTC (`drmModeAtomicCommit: Invalid argument`).
-# No keyboard or mouse input recovered it; it took a VT round-trip from another
-# machine (`ssh -t bigfed-vpn 'sudo sh -c "chvt 1; sleep 2; chvt 2"'`) to force
+# No keyboard or mouse input recovered it; it took a VT round-trip run over ssh
+# from another machine (`sudo sh -c "chvt 1; sleep 2; chvt 2"`) to force
 # a fresh modeset. Never drive the DPMS state around gsd — trigger GNOME's own
 # blank by locking, and let it own the whole blank/wake lifecycle. See the
 # memory `bigfed-mutter-kms-wedge`.

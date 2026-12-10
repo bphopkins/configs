@@ -57,12 +57,14 @@ HISTFILESIZE=40000
 HISTTIMEFORMAT='%F %T '
 
 # ignoredups, restated from /etc/profile so that the contract is whole here.
-# Not ignorespace, which cannot work in these terminals: bash-preexec, which
-# /etc/profile.d/wezterm.sh installs in every interactive shell whose TERM is
-# not linux or dumb, strips it out of HISTCONTROL at the first prompt
-# (measured: ignoreboth came back as `ignoredups:`). Not erasedups: it turns
-# the log into a set, and the two files held 247 and 172 distinct lines out
-# of 1,000 each.
+# Not ignorespace, which cannot work wherever bash-preexec runs: it strips it
+# out of HISTCONTROL at the first prompt (measured: ignoreboth came back as
+# `ignoredups:`). /etc/profile.d/wezterm.sh installs bash-preexec in every
+# interactive shell whose TERM is not linux or dumb, unless the environment
+# carries WEZTERM_SHELL_SKIP_ALL=1, as Ghostty's shells do since 2026-11-20
+# (ghostty/config), and the contract stays one for every terminal. Not
+# erasedups: it turns the log into a set, and the two files held 247 and 172
+# distinct lines out of 1,000 each.
 HISTCONTROL=ignoredups
 
 # What never enters the log. `exit` and `clear` were 27 % of bigfed's file

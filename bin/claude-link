@@ -606,6 +606,15 @@ harvest_one() {  # harvest_one <local-path> <shared-path> <label>
   [ -e "$here" ] || return 0
   [ -L "$here" ] && return 0
   [ -e "$there" ] && return 0
+  # An empty directory is the memory folder made for a chat that wrote no
+  # memory: nothing to carry, so no run takes it in and no run counts it as a
+  # change pending. Taken in, it became an empty scope that the memory pass
+  # below held open with a keeper, one for every directory a chat was ever
+  # opened in. The first run after a memory lands in it harvests it.
+  if [ -d "$here" ] && ! find "$here" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null | grep -q .; then
+    skp "new $label: empty, nothing to harvest until it holds something"
+    n_skip=$((n_skip+1)); return 0
+  fi
   if [ $AUTO = 1 ]; then
     skp "new $label: --auto harvests nothing; claude-link --apply moves it into the shared tree"
     n_skip=$((n_skip+1)); return 0

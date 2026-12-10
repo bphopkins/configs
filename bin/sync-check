@@ -73,7 +73,11 @@ Where the readings come from:
     connections: a counter of this device under a .git it only reads records
     a write since the folder was made, across daemon restarts, and stays in
     the path's vector for good, so a write found and explained is carried by
-    its counter in KNOWN_WRITES; the push line reads the same from the
+    its counter among the known writes: KNOWN_WRITES below, and since
+    2026-12-10 a list kept outside this repository, SYNC_CHECK_KNOWN_WRITES
+    when set (set empty: none read), else
+    $XDG_CONFIG_HOME/sync-check/known-writes.jsonl, else
+    ~/.config/sync-check/known-writes.jsonl; the push line reads the same from the
     writer's side, any other device's counter under the repository's .git,
     since a reader's refused checkout or reset moves the index and the working
     tree before its hook refuses and a commit here would carry them. db/browse
@@ -178,6 +182,11 @@ KNOWN = [
 # entry whose path no longer shows it is a DUE; a counter-keyed one only once
 # no path shows it and its counter is older than a deleted record is kept
 # (DB_DELETE_RETENTION_HOURS). Delete a line at its DUE.
+# Since 2026-12-10 an entry found from then on goes into the known-writes list
+# kept outside this repository (known_writes_path), one entry a line as the FAIL
+# lines print it, and this list keeps the entries made before; the two are read
+# alike (all_known_writes). A list that cannot be read, or a line in it that is
+# no entry, is a WARN and carries nothing, so the writes it would carry still FAIL.
 KNOWN_WRITES = [
     {"on": "fedxps", "label": "desktop", "counter": 1793834480, "since": "2026-11-04", "note": "teach-logic's index, 15:21:19: a bigfed chat ran `git -C ~/Desktop/teach-logic status` on fedxps through ssh, whose non-interactive shell has no GIT_OPTIONAL_LOCKS=0, so status took the lock and rewrote the index; nothing staged, its entries equal HEAD (read on bigfed 2026-11-04 18:10)"},
 ]
@@ -626,6 +635,16 @@ class Instance:
             if f["id"] == fid:
                 return f
         return None
+
+
+def hub_remoteneed(entry):
+    """The paths a folder entry lists as needed by its hubs alone. Its
+    remoteneed is keyed by every other device on the folder, the workstation
+    across the direct link (ws-16) among them, and what that one lacks is no
+    refusal: bigfed-2 reads each workstation's view of the hub, as
+    folder_reading does (2026-11-22)."""
+    rn = entry.get("remoteneed") or {}
+    return [n for hid in entry.get("hubs") or [] for n in rn.get(hid) or []]
 
 
 def names_of(need_json):
@@ -2231,11 +2250,124 @@ def counter_date(counter):
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(counter)) if 10 ** 9 < counter < 10 ** 10 else "not a time"
 
 
+KNOWN_WRITE_KEYS = ("on", "label", "counter", "since", "note")
+_KNOWN_LIST = None      # (path, entries, problems), read once a run
+_KNOWN_WARNED = False
+
+
+def known_writes_path():
+    """The known-writes list kept outside this repository, or None: none in a
+    remote mode, none when SYNC_CHECK_KNOWN_WRITES is set to the empty string;
+    else that variable, or the configuration directory's (XDG_CONFIG_HOME when
+    absolute, as the XDG spec reads it, else ~/.config)."""
+    if REMOTE:
+        return None
+    env = os.environ.get("SYNC_CHECK_KNOWN_WRITES")
+    if env is not None:
+        return os.path.expanduser(env) if env else None
+    conf = os.environ.get("XDG_CONFIG_HOME")
+    base = conf if conf and os.path.isabs(conf) else os.path.join(HOME, ".config")
+    return os.path.join(base, "sync-check", "known-writes.jsonl")
+
+
+def known_entry_fault(x):
+    """Why a parsed line is no known-writes entry, or None: the five keys of
+    KNOWN_WRITE_KEYS and an optional path, the counter a whole number, the
+    rest strings."""
+    if not isinstance(x, dict):
+        return "is not a JSON object"
+    missing = [k for k in KNOWN_WRITE_KEYS if k not in x]
+    if missing:
+        return "lacks %s" % ", ".join(missing)
+    extra = sorted(set(x) - set(KNOWN_WRITE_KEYS) - {"path"})
+    if extra:
+        return "has a key no entry has: %s" % ", ".join(extra)
+    if type(x["counter"]) is not int:
+        return "has a counter that is not a whole number"
+    if not all(isinstance(x[k], str) for k in ("on", "label", "since", "note")) or not isinstance(x.get("path", ""), str):
+        return "has a value that is not a string where one belongs"
+    return None
+
+
+def known_list():
+    """(path, entries, problems) of the known-writes list, read once a run:
+    one entry a line, a JSON object as print_known_lines prints it (its
+    trailing comma allowed), blank lines and lines starting with # skipped.
+    No file at the default path is no list; no file where the variable points,
+    a file that cannot be read, and each line that is no entry are problems,
+    and a problem carries nothing, so the writes it would carry still FAIL."""
+    global _KNOWN_LIST
+    if _KNOWN_LIST is not None:
+        return _KNOWN_LIST
+    path, entries, problems = known_writes_path(), [], []
+    lines = []
+    if path:
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                lines = fh.read().splitlines()
+        except FileNotFoundError:
+            if os.environ.get("SYNC_CHECK_KNOWN_WRITES"):
+                problems.append("is absent, though SYNC_CHECK_KNOWN_WRITES names it")
+        except (OSError, UnicodeDecodeError) as e:
+            problems.append("cannot be read (%s)" % (getattr(e, "strerror", None) or e.__class__.__name__))
+    for n, raw in enumerate(lines, 1):
+        s = raw.strip()
+        if not s or s.startswith("#"):
+            continue
+        if s.endswith(","):
+            s = s[:-1].rstrip()
+        try:
+            x = json.loads(s)
+        except ValueError:
+            problems.append("line %d is not a JSON object" % n)
+            continue
+        why = known_entry_fault(x)
+        if why:
+            problems.append("line %d %s" % (n, why))
+            continue
+        x["_list"] = path
+        entries.append(x)
+    _KNOWN_LIST = (path, entries, problems)
+    return _KNOWN_LIST
+
+
+def all_known_writes():
+    """KNOWN_WRITES and the known-writes list's entries, read alike."""
+    return KNOWN_WRITES + known_list()[1]
+
+
+def known_list_warn():
+    """The known-writes list's problems as WARN lines, once a run."""
+    global _KNOWN_WARNED
+    if _KNOWN_WARNED:
+        return
+    _KNOWN_WARNED = True
+    path, _, problems = known_list()
+    for p in problems:
+        OUT.line("WARN", "the known-writes list %s %s: what it would carry is not read" % (tilde(path), p))
+        if p.startswith("is absent"):
+            OUT.fix("point SYNC_CHECK_KNOWN_WRITES at the list, or set it empty to read none")
+        else:
+            OUT.fix("edit %s: one entry a line as a FAIL prints it, with on, label, counter, since and note, and path where it narrows" % tilde(path))
+
+
+def known_list_where():
+    """Where a FAIL's note sends an entry: the known-writes list, or why none
+    is read here."""
+    path = known_writes_path()
+    return ("the known-writes list %s" % tilde(path)) if path else "a known-writes list (none is read here: SYNC_CHECK_KNOWN_WRITES is set empty)"
+
+
+def known_home(k):
+    """Where an entry's line is, for its DUE's fix."""
+    return tilde(k["_list"]) if k.get("_list") else "KNOWN_WRITES in bin/sync-check (configs)"
+
+
 def known_write(on, label, path, counter):
-    """The KNOWN_WRITES entry that carries this write, or None: the machine,
+    """The known-writes entry that carries this write, or None: the machine,
     the folder's label and the counter, and the path where the entry names one
-    (settled 79)."""
-    for x in KNOWN_WRITES:
+    (settled 79); KNOWN_WRITES first, then the list kept outside."""
+    for x in all_known_writes():
         if x["on"] == on and x["label"] == label and x["counter"] == counter and x.get("path", path) == path:
             return x
     return None
@@ -2263,9 +2395,11 @@ def known_named(known, where):
 
 def print_known_lines(writes):
     """After a vector FAIL's paths: each entry that would carry the writes, one
-    per distinct machine, label and counter in counter order, as the Python
-    literal to paste into KNOWN_WRITES (json.dumps of the dict is one), since
-    today by the clock and KNOWN_WRITE_NOTE in place of the record (settled 79)."""
+    per distinct machine, label and counter in counter order, as the line to
+    add to the known-writes list as printed, its trailing comma allowed there
+    (json.dumps of the dict, which is also the Python literal KNOWN_WRITES
+    took), since today by the clock and KNOWN_WRITE_NOTE in place of the
+    record (settled 79)."""
     today = time.strftime("%Y-%m-%d")
     for on, label, c in sorted(set(writes), key=lambda x: (x[2], x[0], x[1])):
         print("       %s," % json.dumps({"on": on, "label": label, "counter": c, "since": today, "note": KNOWN_WRITE_NOTE}))
@@ -2300,6 +2434,7 @@ def vectors(role, inst):
         if counter is not None:
             hits.append((folder, p, counter, info))
     by_short = {did[:7]: n for did, n in inst.names.items()}
+    known_list_warn()
     known, new = [], []
     for folder, p, counter, info in hits:
         k = known_write(myname, folder["label"], p, counter)
@@ -2320,7 +2455,7 @@ def vectors(role, inst):
                 counter, counter_date(counter)))
         if len(new) > VECTOR_LIST_MAX:
             print("       ... and %d more" % (len(new) - VECTOR_LIST_MAX))
-        OUT.note("a counter stays in a path's vector for good and returns on a path git writes again (cutover/rehearsal/refute-b.md -> A9), so the entry names the counter, not the path: once the write is explained, paste these lines into KNOWN_WRITES in bin/sync-check (configs), one per counter")
+        OUT.note("a counter stays in a path's vector for good and returns on a path git writes again (cutover/rehearsal/refute-b.md -> A9), so the entry names the counter, not the path: once the write is explained, add these lines as printed to %s, one per counter" % known_list_where())
         print_known_lines([(myname, folder["label"], counter) for folder, p, counter, info, _ in new])
         OUT.fix("find what wrote it (rules.md -> fedxps-4: meld's version view, TeXstudio's git dock, `describe --dirty`, `update-index`)")
     elif not unread:
@@ -2338,18 +2473,18 @@ def vectors(role, inst):
     # deleted record can still carry its counter (settled 79)
     if not unread:
         now = time.time()
-        for k in KNOWN_WRITES:
+        for k in all_known_writes():
             if k["on"] != myname or not any(f is not None and f["label"] == k["label"] for _, f in repos):
                 continue
             if "path" in k:
                 if not any(folder["label"] == k["label"] and p == k["path"] and counter == k["counter"] for folder, p, counter, info in hits):
                     OUT.line("DUE", "the known write %s in %s no longer shows in the version vectors" % (k["path"], k["label"]))
-                    OUT.fix("delete its line from KNOWN_WRITES in bin/sync-check (configs): nothing carries it any more")
+                    OUT.fix("delete its line from %s: nothing carries it any more" % known_home(k))
             elif not any(folder["label"] == k["label"] and counter == k["counter"] for folder, p, counter, info in hits):
                 if now - k["counter"] > DB_DELETE_RETENTION_HOURS * 3600:
                     OUT.line("DUE", "the known write by counter %d (%s) in %s shows on no path, and is older than the %d h a workstation keeps a deleted record, so no path git writes again can bring it back" % (
                         k["counter"], counter_date(k["counter"]), k["label"], DB_DELETE_RETENTION_HOURS))
-                    OUT.fix("delete its line from KNOWN_WRITES in bin/sync-check (configs): nothing carries it any more")
+                    OUT.fix("delete its line from %s: nothing carries it any more" % known_home(k))
                 else:
                     OUT.det("the known write by counter %d in %s shows on no path; its line stays until %s, while a deleted record may still carry the counter (%d h)" % (
                         k["counter"], k["label"], counter_date(k["counter"] + DB_DELETE_RETENTION_HOURS * 3600), DB_DELETE_RETENTION_HOURS))
@@ -2446,11 +2581,12 @@ def containing_folder(inst, repo):
 
 def push_vectors(inst, cl, repo, folder, name):
     """bigfed-2 beside D5: no path under the repository's .git carries another
-    device's counter, beyond KNOWN_WRITES. Prints its FAIL or WARN; returns
+    device's counter, beyond the known writes. Prints its FAIL or WARN; returns
     (a note for the OK line naming the known writes, whether it reads clear)."""
     mine = (cl.local.get("myID") or "")[:7]
     names = {did[:7]: n for did, n in list(inst.names.items()) + list(cl.peer_names.items())}
     records, unread = git_records(inst, [(repo, folder)])
+    known_list_warn()
     hits, known = [], []
     for f, p, sides in records:
         others = {}
@@ -2477,7 +2613,7 @@ def push_vectors(inst, cl, repo, folder, name):
                 str(fi.get("modified") or "?")[:19], tilde(os.path.join(folder["path"], p)), names.get(mb, mb), who, c, counter_date(c)))
         if len(hits) > VECTOR_LIST_MAX:
             print("       ... and %d more" % (len(hits) - VECTOR_LIST_MAX))
-        OUT.note("a reader's refused checkout or reset moves the index and the working tree before its hook refuses, so read the status here before any commit; once the write is explained, paste these lines into KNOWN_WRITES in bin/sync-check (configs), one per counter: a counter stays in a path's vector for good and returns on a path git writes again (cutover/rehearsal/refute-b.md -> A9), so the entry names the counter, not the path")
+        OUT.note("a reader's refused checkout or reset moves the index and the working tree before its hook refuses, so read the status here before any commit; once the write is explained, add these lines as printed to %s, one per counter: a counter stays in a path's vector for good and returns on a path git writes again (cutover/rehearsal/refute-b.md -> A9), so the entry names the counter, not the path" % known_list_where())
         print_known_lines([(who, folder["label"], c) for p, who, c, fi, _ in hits])
         OUT.fix("git -C %s status" % shq(repo))
         vok = False
@@ -2557,16 +2693,18 @@ def cmd_push(args):
         r = readings[0]
         rel = os.path.relpath(repo, folder["path"])
         gitprefix = ".git/" if rel == "." else rel + "/.git/"
-        # no path under .git needed in any direction, in any view
+        # no path under .git needed in either direction, in either
+        # workstation's view of the hub (bigfed-2). Until 2026-11-22 every
+        # remoteneed list counted, the direct link's too: what the sleeping
+        # laptop lacked read as "bigfed -> hub", and bphopkins.net was refused
+        # with the split repair while the hub stood at 100 (hub_remoteneed)
         needed = []
         le = cl.local["folders"][folder["id"]]
-        for hid, names in (le.get("remoteneed") or {}).items():
-            needed += [(cl.local["names"].get(cl.local["myID"], role.host) + " -> hub", n) for n in names]
+        needed += [(cl.local["names"].get(cl.local["myID"], role.host) + " -> hub", n) for n in hub_remoteneed(le)]
         needed += [("hub -> " + cl.local["names"].get(cl.local["myID"], role.host), n) for n in (le.get("need") or [])]
         for pname, pd in cl.peer.items():
             pe = (pd.get("folders") or {}).get(folder["id"]) or {}
-            for hid, names in (pe.get("remoteneed") or {}).items():
-                needed += [(pname + " -> hub", n) for n in names]
+            needed += [(pname + " -> hub", n) for n in hub_remoteneed(pe)]
             needed += [("hub -> " + pname, n) for n in (pe.get("need") or [])]
         under_git = [(d, n) for d, n in needed if n.startswith(gitprefix) or n == gitprefix.rstrip("/")]
         # phantom refs and conflict copies under .git, read before the needs'

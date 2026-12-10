@@ -5,13 +5,18 @@
  * are libadwaita's own; its stylesheet is readable with
  *   gresource extract /usr/lib64/libadwaita-1.so.0 /org/gnome/Adwaita/styles/gtk.css
  *
- * The arithmetic, top to bottom, computed from libadwaita 1.9.4 and not
- * measured on screen. Before: strip padding 6 + tab padding 4 + the tab's
- * 26 px floor + 4 + 6 = 46 px, a little over two 21 px terminal rows. After:
- * 2 + the title's 19 px line + 2 = 23 px. The title line is Adwaita Sans 11
- * at 96 dpi (19 px with hinted metrics, 18 without), and it is the tallest
- * thing left in a tab once the close button is down to 18 px. Recompute if
- * libadwaita's tab bar rules or the interface font change.
+ * The arithmetic, top to bottom, from libadwaita 1.9.4, confirmed on
+ * 2026-11-12 by GTK 4.22's own layout of Ghostty 1.4.0's widget tree under
+ * this sheet, in a window never shown, so not read off the screen. Before:
+ * strip padding 6 + tab padding 4 + the tab's 26 px floor + 4 + 6 = 46 px,
+ * a little over two 21 px terminal rows. Now, from 2026-11-12: 2 + the tab's
+ * 20 px floor + 2 = 24 px, Waybar's height in Waybar's geometry, a 20 px box
+ * inset 2 px from the bar's edges (waybar/style.css). The floor is the
+ * tallest thing in a tab: the title line, Adwaita Sans 11 at 96 dpi, is
+ * 18 px under GTK's default font rendering, which leaves font metrics
+ * unhinted (19 px only with gtk-font-rendering set to manual), and the close
+ * button is 18 px. Recompute if libadwaita's tab bar rules or the interface
+ * font change.
  *
  * To tune: change a value here and press ctrl+shift+, in a Ghostty window,
  * whose process then re-reads this file; windows not reloaded keep what they
@@ -28,11 +33,12 @@ tabbar tabbox {
 }
 
 /* Each tab, and the copy of it that follows the pointer in a drag: 4 px all
- * round, with a 26 px floor. Now no vertical padding and no floor; the 4 px
- * either side stays. */
+ * round, with a 26 px floor. Now no vertical padding and a 20 px floor,
+ * Waybar's box, a pixel above and below the 18 px title; the 4 px either
+ * side stays. A floor of 0 gives the 22 px bar of 2026-11-09. */
 tabbar tab,
 dnd tab {
-  min-height: 0;
+  min-height: 20px;
   padding-top: 0;
   padding-bottom: 0;
 }

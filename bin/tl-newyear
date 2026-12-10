@@ -15,7 +15,7 @@
 #   tl-newyear install <year>     parallel install (does NOT touch PATH)
 #   tl-newyear compare <year>     recompile on <year>, diff against baseline
 #   tl-newyear visdiff <doc.tex>  pixel-compare one document across releases
-#   tl-newyear switch <year>      migrate symlinks after a clean compare
+#   tl-newyear switch <year>      move (or make) the symlinks, after a clean compare
 #   tl-newyear status             show installed releases and which is active
 #
 # Typical run:
@@ -29,7 +29,11 @@
 #
 set -uo pipefail
 
-TL_ROOT=/usr/local/texlive
+# The two places are fixed on a real machine. The suite names others, a stub
+# tree and a scratch directory, so that `status` and `switch` run whole with
+# no TeX Live and no root (infra/configs/tests/tl-newyear/run.sh).
+TL_ROOT="${TL_NEWYEAR_ROOT:-/usr/local/texlive}"
+LINK_DIR="${TL_NEWYEAR_LINKDIR:-/usr/local/bin}"
 STATE="${TL_NEWYEAR_STATE:-$HOME/.cache/tl-newyear}"
 MIRROR=https://mirror.ctan.org/systems/texlive/tlnet
 
@@ -66,9 +70,46 @@ bindir_for() {
   return 1
 }
 
+# The symlinks `tlmgr path add` puts in $LINK_DIR are what TeX Live is found
+# by wherever 20-path.sh has not run: `ssh host 'cmd'`, a service. They are a
+# second fact beside the installed trees, and the two part ways twice: on a
+# machine where `path add` never ran, and between `install` and `switch`,
+# when the newest tree is the new release and the symlinks still point at the
+# old one.
+#
+# How many of them point into release $1.
+farm_count() {
+  find "$LINK_DIR" -maxdepth 1 -type l -lname "$TL_ROOT/$1/*" 2>/dev/null | wc -l
+}
+
+# The releases they point into, one per line, ascending: none where `path
+# add` never ran, one in the steady state.
+farm_years() {
+  find "$LINK_DIR" -maxdepth 1 -type l -lname "$TL_ROOT/[0-9][0-9][0-9][0-9]/*" -printf '%l\n' 2>/dev/null \
+    | sed -E "s|^$TL_ROOT/([0-9]{4})/.*|\\1|" | sort -u
+}
+
+# The release in use: the one $LINK_DIR/tlmgr leads into, and where no symlink
+# leads into a release, the newest with working binaries. A new shell gets
+# its release from bash/.bashrc.d/20-path.sh by this same rule and this same
+# -ef test (2026-11-20), so "in use" means one thing to the tool and to the
+# shell: a release installed beside it waits for `switch`.
+active_year() {
+  local d p
+  for d in "$TL_ROOT"/[0-9][0-9][0-9][0-9]/; do
+    for p in "$d/bin"/*/; do
+      if [[ -x "$p/tlmgr" && "$LINK_DIR/tlmgr" -ef "$p/tlmgr" ]]; then
+        printf '%s' "$(basename "$d")"
+        return 0
+      fi
+    done
+  done
+  current_year
+}
+
 # ---------------------------------------------------------------- status
 cmd_status() {
-  local active; active=$(current_year)
+  local active newest; active=$(active_year); newest=$(current_year)
   info "installed releases under $TL_ROOT:"
   local d y
   for d in "$TL_ROOT"/[0-9][0-9][0-9][0-9]/; do
@@ -79,14 +120,28 @@ cmd_status() {
       "$y" "$(du -sh "$d" 2>/dev/null | cut -f1)"
   done
   echo
-  info "active (newest with working binaries): ${active:-none}"
+  if [[ -n "$active" && "$(farm_count "$active")" -gt 0 ]]; then
+    info "in use: $active (the release the $LINK_DIR symlinks point into)"
+  else
+    info "in use: ${active:-none} (no symlinks: the newest with working binaries)"
+  fi
   info "PATH resolves pdflatex to: $(command -v pdflatex || echo 'not found')"
-  local n2
+  # One line per installed release, a zero included: the machine with no
+  # symlinks at all is the one that needs telling, and it printed nothing
+  # here until 2026-11-20.
   for d in "$TL_ROOT"/[0-9][0-9][0-9][0-9]/; do
+    [[ -d "$d" ]] || continue
     y="$(basename "$d")"
-    n2=$(find /usr/local/bin -maxdepth 1 -lname "*texlive/$y*" 2>/dev/null | wc -l)
-    [[ "$n2" -gt 0 ]] && info "/usr/local/bin symlinks -> $y: $n2"
+    info "$LINK_DIR symlinks -> $y: $(farm_count "$y")"
   done
+  if [[ -n "$active" && "$(farm_count "$active")" -eq 0 ]]; then
+    warn "no symlink in $LINK_DIR points at $active: what starts without this"
+    warn "PATH (ssh host 'cmd', a service) will not find it. To make them:"
+    printf '    tl-newyear switch %s\n' "$active" >&2
+  elif [[ -n "$newest" && "$newest" != "$active" ]]; then
+    info "$newest is installed and not in use; after a clean compare:"
+    printf '    tl-newyear switch %s\n' "$newest"
+  fi
   if [[ -f "$STATE/baseline-year" ]]; then
     info "baseline on file for: $(cat "$STATE/baseline-year")"
   else
@@ -152,7 +207,7 @@ EOF
 # ---------------------------------------------------------------- baseline
 cmd_baseline() {
   need_helper tl-roots.sh; need_helper tl-check.sh
-  local year; year=$(current_year)
+  local year; year=$(active_year)
   [[ -n "$year" ]] || die "no working TeX Live install found under $TL_ROOT"
   local bin; bin=$(bindir_for "$year") || die "no bindir for $year"
 
@@ -174,6 +229,16 @@ cmd_install() {
 
   [[ -f "$STATE/baseline-year" ]] || \
     warn "no baseline recorded -- you will have nothing to compare against"
+
+  # Shells stay on the release the symlinks point into. Where there are none
+  # they take the newest installed, which will be this one the moment it has
+  # a tlmgr: say so before the long step, with the way to pin the present one.
+  local now; now=$(current_year)
+  if [[ -n "$now" && "$(farm_count "$(active_year)")" -eq 0 ]]; then
+    warn "no symlinks in $LINK_DIR: new shells will take $year as soon as it is"
+    warn "installed. To stay on $now until you switch, make them first:"
+    printf '    tl-newyear switch %s\n' "$now" >&2
+  fi
 
   cmd_preflight 20 || die "preflight failed; fix the above and retry"
 
@@ -215,7 +280,12 @@ EOF
   sudo "$inst/install-tl" -profile "$work/profile" || die "install failed"
 
   bindir_for "$year" >/dev/null || die "install finished but no tlmgr under $year"
-  info "TeX Live $year installed; PATH still points at $(current_year)"
+  local live; live=$(active_year)
+  if [[ "$live" != "$year" ]]; then
+    info "TeX Live $year installed; shells and the $LINK_DIR symlinks stay on $live"
+  else
+    info "TeX Live $year installed; with no symlinks in $LINK_DIR, new shells take it from now on"
+  fi
   info "next: tl-newyear compare $year"
 }
 
@@ -247,49 +317,79 @@ cmd_visdiff() {
 # ---------------------------------------------------------------- switch
 cmd_switch() {
   local year="${1:?usage: tl-newyear switch <year>}"
-  local old; old=$(current_year)
   local bin; bin=$(bindir_for "$year") || die "TeX Live $year not installed"
 
-  [[ "$old" == "$year" ]] && die "already on $year"
+  # The release to move away from is the one the symlinks point into, read
+  # from them. It is not the newest installed tree: right after `install`
+  # that is already $year, and until 2026-11-20 this command took it from
+  # there and answered "already on $year" to the very call it exists for.
+  local others=() y have
+  while IFS= read -r y; do
+    [[ -n "$y" && "$y" != "$year" ]] && others+=("$y")
+  done < <(farm_years)
+  have=$(farm_count "$year")
 
-  cat <<EOF
+  if ((${#others[@]} == 0 && have > 0)); then
+    info "already on $year: $have symlinks in $LINK_DIR point there"
+    return 0
+  fi
 
-About to move the active toolchain from $old to $year:
-  - remove /usr/local/bin symlinks pointing at $old
-  - create /usr/local/bin symlinks pointing at $year
+  # A release whose tree is gone cannot remove its own symlinks, and tlmgr
+  # does not replace a link that is already there. Stop with the line to
+  # paste.
+  local old
+  for old in "${others[@]}"; do
+    bindir_for "$old" >/dev/null && continue
+    warn "$LINK_DIR holds $(farm_count "$old") symlinks into $TL_ROOT/$old, which has no tlmgr to remove them."
+    warn "Remove them, then run this again:"
+    printf "    sudo find %s -maxdepth 1 -type l -lname '%s/%s/*' -delete\n" "$LINK_DIR" "$TL_ROOT" "$old" >&2
+    exit 1
+  done
 
-$TL_ROOT/$old stays on disk as a fallback. To go back:
-  tl-newyear switch $old
-or pin a single shell without switching:
-  TEXLIVE_YEAR=$old bash -l
-
-EOF
+  echo
+  echo "About to point the $LINK_DIR symlinks at TeX Live $year:"
+  for old in "${others[@]}"; do
+    echo "  - remove the $(farm_count "$old") pointing at $old"
+  done
+  ((${#others[@]})) || echo "  - none exist yet"
+  echo "  - create them for $year"
+  echo
+  for old in "${others[@]}"; do
+    echo "$TL_ROOT/$old stays on disk as a fallback. To go back:"
+    echo "  tl-newyear switch $old"
+    echo "or pin a single shell without switching:"
+    echo "  TEXLIVE_YEAR=$old bash -l"
+    echo
+  done
   read -rp "proceed? [y/N] " ans
   [[ "$ans" =~ ^[Yy]$ ]] || { info "aborted"; return 0; }
 
-  local oldbin; oldbin=$(bindir_for "$old")
-  if [[ -n "$oldbin" ]]; then
+  for old in "${others[@]}"; do
     info "removing $old symlinks"
-    sudo "$oldbin/tlmgr" path remove || warn "path remove reported errors"
-  fi
+    sudo "$(bindir_for "$old")/tlmgr" path remove || warn "path remove reported errors"
+  done
   info "adding $year symlinks"
   sudo "$bin/tlmgr" path add || die "path add failed"
 
-  info "switched to TeX Live $year"
-  info "20-path.sh auto-detects the newest release, so new shells follow along"
+  have=$(farm_count "$year")
+  ((have > 0)) || die "path add ran, yet no symlink in $LINK_DIR points at $year"
+  info "$LINK_DIR symlinks -> $year: $have"
+  info "new shells follow the symlinks (20-path.sh); a shell already open follows"
+  info "at reload, and the session's own PATH at the next login"
 
   # fontconfig is the one consumer that cannot discover the year: <dir> takes
   # no globs, and listing several years at once would expose two releases'
   # fonts at the same time. Silent failure, so say so here.
   local fcfile="$HOME/Desktop/configs/fontconfig/conf.d/09-texlive-fonts.conf"
-  if [[ -f "$fcfile" ]] && grep -q "texlive/$old/" "$fcfile"; then
-    warn "fontconfig still points at $old; TeX Live fonts will vanish from"
-    warn "application menus once $old is deleted. Fix with:"
-    printf '    sed -i %s %s && fc-cache -f\n' \
-           "'s|texlive/$old/|texlive/$year/|g'" "$fcfile" >&2
-  fi
-
-  info "keep $old until you are confident, then: sudo rm -rf $TL_ROOT/$old"
+  for old in "${others[@]}"; do
+    if [[ -f "$fcfile" ]] && grep -q "texlive/$old/" "$fcfile"; then
+      warn "fontconfig still points at $old; TeX Live fonts will vanish from"
+      warn "application menus once $old is deleted. Fix with:"
+      printf '    sed -i %s %s && fc-cache -f\n' \
+             "'s|texlive/$old/|texlive/$year/|g'" "$fcfile" >&2
+    fi
+    info "keep $old until you are confident, then: sudo rm -rf $TL_ROOT/$old"
+  done
 }
 
 case "${1:-}" in
@@ -300,5 +400,5 @@ case "${1:-}" in
   visdiff)   shift; cmd_visdiff   "$@" ;;
   switch)    shift; cmd_switch    "$@" ;;
   status)    shift; cmd_status    "$@" ;;
-  *) sed -n '3,32p' "$(readlink -f "${BASH_SOURCE[0]}")" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '3,28p' "$(readlink -f "${BASH_SOURCE[0]}")" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

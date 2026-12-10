@@ -286,6 +286,26 @@ theme = tokyonight-night-bph
 # it.
 shell-integration-features = no-cursor,ssh-env,ssh-terminfo
 
+# WezTerm's shell script, off in the shells Ghostty launches. NO COUNTERPART
+# in .wezterm.lua: the script is WezTerm's own integration, and its windows
+# are where it stays on. The wezterm package installs
+# /etc/profile.d/wezterm.sh, and every interactive bash loads it whatever
+# terminal it is in: bash-preexec with its DEBUG trap, a report of user
+# variables that only WezTerm reads, and a second set of the OSC 133 prompt
+# marks and OSC 7 directory reports that Ghostty's own integration already
+# sends. Measured 2026-11-20 on fedxps, in a replica of this launch: 21-22 ms
+# of shell work around each command with it, 6.5-6.8 ms without.
+#
+# The switch is the script's own, read before it installs anything. An `env`
+# entry reaches every command Ghostty launches and whatever those start, so a
+# tmux server started in a Ghostty window hands it on to its panes (measured,
+# tmux 3.8) -- and a WezTerm started from a Ghostty shell would inherit it
+# too, its shells then going without their integration. Started from the
+# desktop or by sway, WezTerm never sees the variable. It is read at launch,
+# so a config reload changes nothing in a shell already open -- the next tab
+# or window gets it.
+env = WEZTERM_SHELL_SKIP_ALL=1
+
 # Both terminals arrive at a block by default. Stated outright so the
 # comparison does not rest on two defaults happening to agree.
 cursor-style = block
